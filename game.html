@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Target Shooting Game - Stage System</title>
+    <style>
+        body { 
+            margin: 0; 
+            background-color: #111; 
+            display: flex; 
+            justify-content: center; 
+            align-items: center; 
+            height: 100vh; 
+            color: white;
+            font-family: 'Arial Black', sans-serif;
+            overflow: hidden;
+        }
+        canvas { 
+            background-color: #2a3b4c;
+            cursor: crosshair;
+            box-shadow: 0 0 20px rgba(0,0,0,0.8); 
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="800" height="450"></canvas>
+    
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // ゲーム全体の状態管理
+        let currentStage = 1;
+        let score = 0;
+        let bullets = []; 
+        let particles = [];
+        let isTransitioning = false;
+        let transitionAlpha = 0;
+
+        // 物理パラメータ（トマト）
+        const gravity = 0.08; 
+
+        // ==========================================
+        // ステージ1のデータ（お皿の的）
+        // ==========================================
+        let stage1Targets = [
+            { id: 'left', x: 250, y: 250, destX: 250, destY: 250, radius: 45, baseX: 250, baseY: 250, range: 100 },
+            { id: 'right', x: 550, y: 150, destX: 550, destY: 150, radius: 45, baseX: 550, baseY: 150, range: 100 }
+        ];
+
+        // ==========================================
+        // ステージ2のデータ（農場の動物たち）
+        // ==========================================
+        let stage2Animals = [];
+        
+        function initStage2() {
+            stage2Animals = [
+                // 奥の列：豚（右から左へ、ゆっくり）
+                { type: 'pig', x: 850, baseY: 180, y: 180, speed: -1.5, points: 200, radius: 35, active: true, respawnTimer: 0, hitAngle: 0 },
+                { type: 'pig', x: 1050, baseY: 180, y: 180, speed: -1.5, points: 200, radius: 35, active: true, respawnTimer: 0, hitAngle: 0 },
+                // 手前の列：アヒル（左から右へ、少し速く波打つ）
+                { type: 'duck', x: -50, baseY: 320, y: 320, speed: 2.5, points: 100, radius: 30, active: true, respawnTimer: 0, hitAngle: 0 },
+                { type: 'duck', x: -200, baseY: 320, y: 320, speed: 2.5, points: 100, radius: 30, active: true, respawnTimer: 0, hitAngle: 0 },
+                { type: 'duck', x: -350, baseY: 320, y: 320, speed: 2.5, points: 100, radius: 30, active: true, respawnTimer: 0, hitAngle: 0 }
+            ];
+        }
+
+        // ==========================================
+        // 共通・入力処理
+        // ==========================================
+        setInterval(() => {
+            if (currentStage === 1 && !isTransitioning) {
+                stage1Targets.forEach(t => {
+                    t.destX = t.baseX + (Math.random() * t.range * 2 - t.range);
+                    t.destY = t.baseY + (Math.random() * t.range * 2 - t.range);
+                });
+            }
+        }, 2000);
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (isTransitioning) return; // ステージ移行中は撃てない
+
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            const startX = canvas.width / 2;
+            const startY = canvas.height;
+
+            const dx = mouseX - startX;
+            const dy = mouseY - startY;
+            const angle = Math.atan2(dy, dx);
+            const bulletSpeed = 7; 
+
+            bullets.push({ 
+                x: startX, y: startY, 
+                vx: Math.cos(angle) * bulletSpeed,
+                vy: Math.sin(angle) * bulletSpeed,
+                radius: 10 
+            });
+        });
+
+        function createHitEffect(x, y, points) {
+            for(let i = 0; i < 15; i++) {
+                particles.push({
+                    x: x, y: y,
+                    vx: (Math.random() - 0.5) * 12,
+                    vy: (Math.random() - 0.5) * 12,
+                    life: 20, type: 'spark'
+                });
+            }
+            // ポイントのポップアップ文字を追加
+            particles.push({
+                x: x, y: y - 20, vx: 0, vy: -1, life: 40, type: 'text', text: `+${points}`
+            });
+        }
+
+        // ==========================================
+        // メインループと描画処理
+        // ==========================================
+        let frameCount = 0;
+
+        function gameLoop() {
+            frameCount++;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (currentStage === 1) {
+                drawStage1();
+                if (score >= 500 && !isTransitioning) {
+                    startTransition();
+                }
+            } else if (currentStage === 2) {
+                drawStage2();
+            }
+
+            updateAndDrawBullets();
+            updateAndDrawParticles();
+
+            // スコアUI
+            ctx.fillStyle = 'white';
+            ctx.font = 'bold 24px Arial Black';
+            ctx.fillText(`SCORE: ${score}`, 20, 40);
+
+            // ステージ移行演出
+            if (isTransitioning) {
+                ctx.fillStyle = `rgba(0, 0, 0, ${transitionAlpha})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = `rgba(255, 255, 255, ${transitionAlpha})`;
+                ctx.font = 'bold 48px Arial Black';
+                ctx.textAlign = 'center';
+                ctx.fillText(`STAGE 2: FARM!`, canvas.width / 2, canvas.height / 2);
+                ctx.textAlign = 'left'; // 元に戻す
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function drawStage1() {
+            canvas.style.backgroundColor = '#2a3b4c';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+            ctx.fillRect(150, 200, 150, 250);
+            ctx.fillRect(500, 120, 150, 330);
+
+            stage1Targets.forEach(t => {
+                t.x += (t.destX - t.x) * 0.05;
+                t.y += (t.destY - t.y) * 0.05;
+
+                ctx.beginPath();
+                ctx.arc(t.x, t.y, t.radius, 0, Math.PI * 2);
+                ctx.fillStyle = '#c1272d'; ctx.fill(); ctx.stroke();
+                
+                ctx.beginPath();
+                ctx.arc(t.x, t.y, t.radius * 0.6, 0, Math.PI * 2);
+                ctx.fillStyle = '#f7d002'; ctx.fill();
+
+                ctx.beginPath();
+                ctx.arc(t.x, t.y, t.radius * 0.25, 0, Math.PI * 2);
+                ctx.fillStyle = '#c1272d'; ctx.fill();
+            });
+        }
+
+        function drawStage2() {
+            // 農場っぽい背景色
+            canvas.style.backgroundColor = '#d97d3a'; 
+            
+            // 地面の描画
+            ctx.fillStyle = '#5c4033'; // 茶色
+            ctx.fillRect(0, 250, canvas.width, 200);
+            ctx.fillStyle = '#228b22'; // 手前の草
+            ctx.fillRect(0, 350, canvas.width, 100);
+
+            let now = Date.now();
+
+            stage2Animals.forEach(a => {
+                if (a.active) {
+                    // 横移動
+                    a.x += a.speed;
+
+                    // コミカルな動き（Math.sinを使った計算）
+                    if (a.type === 'duck') {
+                        // アヒルはスイスイ波打って進む
+                        a.y = a.baseY + Math.sin(frameCount * 0.1) * 10;
+                    } else if (a.type === 'pig') {
+                        // 豚はピョンピョン跳ねるように歩く
+                        a.y = a.baseY - Math.abs(Math.sin(frameCount * 0.15)) * 15;
+                    }
+
+                    // 画面端に行ったら逆側にワープ
+                    if (a.speed > 0 && a.x > canvas.width + 100) a.x = -100;
+                    if (a.speed < 0 && a.x < -100) a.x = canvas.width + 100;
+                } else {
+                    // 倒された時の処理（一定時間で復活）
+                    if (now > a.respawnTimer) {
+                        a.active = true;
+                        a.hitAngle = 0;
+                        // 画面外から再スタート
+                        a.x = a.speed > 0 ? -100 : canvas.width + 100;
+                    } else {
+                        // 倒れてクルッと回るアニメーション
+                        a.hitAngle += 0.2;
+                    }
+                }
+
+                // 動物と的の描画
+                ctx.save();
+                ctx.translate(a.x, a.y);
+                
+                if (!a.active) {
+                    // 倒れた時は回転して縮小
+                    ctx.rotate(a.hitAngle);
+                    ctx.scale(0.5, 0.5);
+                }
+
+                if (a.type === 'duck') {
+                    // アヒルの描画（デフォルメ）
+                    ctx.fillStyle = '#ffd700';
+                    ctx.beginPath(); ctx.arc(0, 0, a.radius, 0, Math.PI * 2); ctx.fill(); // 体
+                    ctx.fillStyle = '#ff8c00';
+                    ctx.beginPath(); ctx.arc(15, -5, 10, 0, Math.PI * 2); ctx.fill(); // くちばし
+                } else if (a.type === 'pig') {
+                    // 豚の描画（デフォルメ）
+                    ctx.fillStyle = '#ffb6c1';
+                    ctx.beginPath(); ctx.arc(0, 0, a.radius, 0, Math.PI * 2); ctx.fill(); // 体
+                    ctx.fillStyle = '#ff69b4';
+                    ctx.beginPath(); ctx.arc(-15, 0, 12, 0, Math.PI * 2); ctx.fill(); // 鼻
+                }
+
+                // 背負っている的を描画
+                if (a.active) {
+                    ctx.beginPath();
+                    ctx.arc(0, -10, a.radius * 0.6, 0, Math.PI * 2);
+                    ctx.fillStyle = 'white'; ctx.fill();
+                    ctx.lineWidth = 3; ctx.strokeStyle = 'red'; ctx.stroke();
+                    
+                    ctx.fillStyle = 'red';
+                    ctx.font = 'bold 16px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(a.points, 0, -5);
+                    ctx.textAlign = 'left';
+                }
+
+                ctx.restore();
+            });
+        }
+
+        function updateAndDrawBullets() {
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                let b = bullets[i];
+                
+                b.x += b.vx;
+                b.vy += gravity; 
+                b.y += b.vy;
+
+                if (b.y > canvas.height + b.radius || b.x < -b.radius || b.x > canvas.width + b.radius) {
+                    bullets.splice(i, 1);
+                    continue;
+                }
+                
+                // トマトの描画
+                ctx.save();
+                ctx.translate(b.x, b.y);
+                ctx.beginPath(); ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+                ctx.fillStyle = '#ff4d4d'; ctx.fill();
+                ctx.fillStyle = '#228B22'; 
+                ctx.beginPath(); ctx.arc(0, -b.radius * 0.8, b.radius * 0.4, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(-b.radius * 0.4, -b.radius * 0.7, b.radius * 0.3, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(b.radius * 0.4, -b.radius * 0.7, b.radius * 0.3, 0, Math.PI * 2); ctx.fill();
+                ctx.restore();
+
+                // 当たり判定
+                let hitTarget = false;
+                
+                if (currentStage === 1) {
+                    for (let j = stage1Targets.length - 1; j >= 0; j--) {
+                        let t = stage1Targets[j];
+                        const distance = Math.hypot(b.x - t.x, b.y - t.y);
+                        if (distance < t.radius) {
+                            score += 100;
+                            createHitEffect(t.x, t.y, 100);
+                            bullets.splice(i, 1); 
+                            hitTarget = true;
+                            break; 
+                        }
+                    }
+                } else if (currentStage === 2) {
+                    for (let j = stage2Animals.length - 1; j >= 0; j--) {
+                        let a = stage2Animals[j];
+                        if (!a.active) continue; // 倒れている動物は判定しない
+
+                        const distance = Math.hypot(b.x - a.x, b.y - a.y);
+                        if (distance < a.radius) {
+                            score += a.points;
+                            createHitEffect(a.x, a.y, a.points);
+                            bullets.splice(i, 1); 
+                            hitTarget = true;
+                            
+                            // 動物を倒した状態にする
+                            a.active = false;
+                            a.respawnTimer = Date.now() + 3000; // 3秒後に復活
+                            break; 
+                        }
+                    }
+                }
+            }
+        }
+
+        function updateAndDrawParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life--;
+                
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                    continue;
+                }
+                
+                if (p.type === 'spark') {
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(255, 200, 0, ${p.life / 20})`;
+                    ctx.fill();
+                } else if (p.type === 'text') {
+                    ctx.fillStyle = `rgba(255, 255, 255, ${p.life / 40})`;
+                    ctx.font = 'bold 20px Arial';
+                    ctx.fillText(p.text, p.x, p.y);
+                }
+            }
+        }
+
+        function startTransition() {
+            isTransitioning = true;
+            let fadeOut = setInterval(() => {
+                transitionAlpha += 0.05;
+                if (transitionAlpha >= 1) {
+                    clearInterval(fadeOut);
+                    currentStage = 2;
+                    initStage2();
+                    
+                    let fadeIn = setInterval(() => {
+                        transitionAlpha -= 0.05;
+                        if (transitionAlpha <= 0) {
+                            transitionAlpha = 0;
+                            isTransitioning = false;
+                            clearInterval(fadeIn);
+                        }
+                    }, 50);
+                }
+            }, 50);
+        }
+
+        gameLoop();
+    </script>
+</body>
+</html>
